@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title>GDA</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0f14;font-family:system-ui}
+  #renderCanvas{width:100%;height:100%;display:block;touch-action:none}
+  #hud{position:fixed;top:10px;left:10px;color:#9fe8b5;font:12px/1.5 monospace;
+       background:rgba(0,0,0,.55);padding:10px 12px;border-radius:8px;pointer-events:none;white-space:pre}
+  #msg{position:fixed;bottom:12px;left:12px;color:#cfe;font:13px system-ui;opacity:.85}
+</style>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<div id="hud">cargando...</div>
+<div id="msg">WASD / flechas para mover a Dounia</div>
+<script>
+// ============ GDA - DOUNIA: ESPAÑA VIVA ============
+const canvas = document.getElementById('renderCanvas');
+const hud = document.getElementById('hud');
+const engine = new BABYLON.Engine(canvas, true, { stencil: true, antialias: true });
+const scene = new BABYLON.Scene(engine);
+
+// --- Cielo y entorno ---
+scene.clearColor = new BABYLON.Color4(0.45, 0.65, 0.85, 1);
+const sky = BABYLON.MeshBuilder.CreateBox('sky', { size: 900 }, scene);
+const skyMat = new BABYLON.StandardMaterial('skyMat', scene);
+skyMat.backFaceCulling = false;
+skyMat.emissiveColor = new BABYLON.Color3(0.45, 0.65, 0.9);
+sky.material = skyMat;
+
+// --- Luces y sombras ---
+const sun = new BABYLON.DirectionalLight('sun', new BABYLON.Vector3(-0.5, -1, -0.3), scene);
+sun.position = new BABYLON.Vector3(60, 120, 40);
+sun.intensity = 3;
+const shadows = new BABYLON.ShadowGenerator(2048, sun);
+shadows.useBlurExponentialShadowMap = true;
+shadows.blurKernel = 32;
+const amb = new BABYLON.HemisphericLight('amb', new BABYLON.Vector3(0, 1, 0), scene);
+amb.intensity = 0.35;
+
+// --- Suelo ---
+const ground = BABYLON.MeshBuilder.CreateGround('ground', { width: 400, height: 400 }, scene);
+const gm = new BABYLON.PBRMaterial('groundMat', scene);
+gm.albedoColor = new BABYLON.Color3(0.09, 0.1, 0.11);
+gm.metallic = 0.15; gm.roughness = 0.2;
+ground.material = gm;
+ground.receiveShadows = true;
+
+// --- Ciudad: edificios variados ---
+const facadeColors = ['#c9b8a0','#a8998a','#8fa3b0','#b5a642','#9c8f80','#7d8ca3'];
+for (let i = 0; i < 24; i++) {
+  const w = 6 + Math.random() * 6, h = 10 + Math.random() * 28;
+  const b = BABYLON.MeshBuilder.CreateBox('b' + i, { width: w, height: h, depth: w }, scene);
+  b.position.set((i % 6) * 22 - 55, h / 2, Math.floor(i / 6) * 26 - 26);
+  const m = new BABYLON.PBRMaterial('bm' + i, scene);
+  m.albedoColor = BABYLON.Color3.FromHexString(facadeColors[i % facadeColors.length]);
+  m.roughness = 0.35 + Math.random() * 0.4;
+  b.material = m;
+  shadows.addShadowCaster(b);
+  b.receiveShadows = true;
+}
+
+// --- Generador de humanos únicos (cada NPC distinto) ---
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const SKIN = ['#f2d3b8','#e8b99a','#d9a07a','#c98a63','#a9714b','#8a5a3b','#6b4226'];
+const HAIR = ['#1a1410','#4a3323','#8c6239','#b08d57','#7a7a7a','#d9d9d9'];
+const CLOTH = ['#2b3a55','#5a3b2b','#3b5540','#6b2b3a','#2e2e2e','#5c4d7d'];
+
+function crearHumano(seed, nombre) {
+  const rnd = mulberry32(seed);
+  const root = new BABYLON.TransformNode(nombre, scene);
+  const h = 1.62 + rnd() * 0.26;
+  const skin = new BABYLON.PBRMaterial('s' + seed, scene);
+  skin.albedoColor = BABYLON.Color3.FromHexString(SKIN[(rnd() * SKIN.length) | 0]);
+  skin.metallic = 0; skin.roughness = 0.65;
+  const hair = new BABYLON.PBRMaterial('h' + seed, scene);
+  hair.albedoColor = BABYLON.Color3.FromHexString(HAIR[(rnd() * HAIR.length) | 0]);
+  const cloth = new BABYLON.PBRMaterial('c' + seed, scene);
+  cloth.albedoColor = BABYLON.Color3.FromHexString(CLOTH[(rnd() * CLOTH.length) | 0]);
+  const torsoH = h * 0.30, legH = h * 0.46, headR = h * 0.075, sh = h * 0.10 + rnd() * h * 0.03;
+
+  const t = BABYLON.MeshBuilder.CreateCapsule('t', { height: torsoH, radius: sh }, scene);
+  t.material = cloth; t.position.y = legH + torsoH / 2; t.parent = root;
+  const head = BABYLON.MeshBuilder.CreateSphere('hd', { diameter: headR * 2, segments: 16 }, scene);
+  head.material = skin; head.scaling.set(1, 1.12, 0.95);
+  head.position.y = legH + torsoH + headR * 1.1; head.parent = root;
+  const pelo = BABYLON.MeshBuilder.CreateSphere('pl', { diameter: headR * 2.15, segments: 16, slice: 0.55 }, scene);
+  pelo.material = hair; pelo.position.y = head.position.y + headR * 0.12; pelo.parent = root;
+  for (const s of [-1, 1]) {
+    const arm = BABYLON.MeshBuilder.CreateCapsule('a', { height: torsoH * 0.95, radius: h * 0.028 }, scene);
+    arm.material = cloth; arm.position.set(s * (sh + h * 0.028), legH + torsoH * 0.55, 0);
+    arm.rotation.z = s * 0.08; arm.parent = root;
+    const leg = BABYLON.MeshBuilder.CreateCapsule('l', { height: legH, radius: h * 0.035 }, scene);
+    leg.material = cloth; leg.position.set(s * sh * 0.55, legH / 2, 0); leg.parent = root;
+  }
+  root.position.y = 0;
+  shadows.addShadowCaster(t); shadows.addShadowCaster(head);
+  return root;
+}
+
+// --- Dounia (jugable) ---
+const dounia = crearHumano(777, 'dounia');
+dounia.position.set(0, 0, -10);
+
+// --- NPCs, cada uno con aspecto distinto ---
+const npcs = [];
+for (let i = 0; i < 8; i++) {
+  const npc = crearHumano(1000 + i * 37, 'npc' + i);
+  npc.position.set(-40 + Math.random() * 80, 0, -20 + Math.random() * 40);
+  npc.rotation.y = Math.random() * Math.PI * 2;
+  npcs.push({ root: npc, speed: 0.6 + Math.random() * 0.8, dir: Math.random() * Math.PI * 2 });
+}
+
+// --- Cámara tercera persona ---
+const cam = new BABYLON.ArcRotateCamera('cam', -Math.PI / 2, Math.PI / 3, 9, dounia.position, scene);
+cam.attachControl(canvas, true);
+cam.lowerRadiusLimit = 3; cam.upperRadiusLimit = 22; cam.wheelPrecision = 30;
+
+// --- Controles ---
+const keys = {};
+window.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+// --- Bucle principal ---
+let frames = 0, acc = 0, last = performance.now();
+engine.runRenderLoop(() => {
+  const dt = engine.getDeltaTime() / 1000;
+
+  // Mover a Dounia
+  const dir = new BABYLON.Vector3(
+    (keys['d'] || keys['arrowright'] ? 1 : 0) - (keys['a'] || keys['arrowleft'] ? 1 : 0), 0,
+    (keys['w'] || keys['arrowup'] ? 1 : 0) - (keys['s'] || keys['arrowdown'] ? 1 : 0));
+  if (dir.lengthSquared() > 0) {
+    dir.normalize();
+    dounia.position.addInPlace(dir.scale(4.5 * dt));
+    dounia.rotation.y = Math.atan2(dir.x, dir.z) + Math.PI;
+  }
+
+  // NPCs paseando
+  for (const n of npcs) {
+    n.root.position.x += Math.sin(n.dir) * n.speed * dt;
+    n.root.position.z += Math.cos(n.dir) * n.speed * dt;
+    n.root.rotation.y = n.dir;
+    if (Math.random() < 0.005) n.dir += (Math.random() - 0.5) * 2;
+  }
+
+  // Ciclo día/noche
+  const t = performance.now() * 0.00002;
+  sun.direction = new BABYLON.Vector3(Math.cos(t) * 0.6, -Math.abs(Math.sin(t)) - 0.4, Math.sin(t) * 0.6);
+  sun.intensity = 1.2 + Math.abs(Math.sin(t)) * 2.2;
+  const day = Math.abs(Math.sin(t));
+  skyMat.emissiveColor = new BABYLON.Color3(0.08 + day * 0.4, 0.1 + day * 0.55, 0.2 + day * 0.7);
+  amb.intensity = 0.15 + day * 0.3;
+
+  cam.target.copyFrom(dounia.position);
+  scene.render();
+
+  // FPS reales medidos
+  const now = performance.now(); acc += now - last; last = now; frames++;
+  if (acc >= 500) {
+    hud.textContent = 'FPS ' + ((frames * 1000) / acc).toFixed(1) +
+      '\nMallas ' + scene.meshes.length;
+    frames = 0; acc = 0;
+  }
+});
+window.addEventListener('resize', () => engine.resize());
+</script>
+</body>
+</html>
